@@ -37,6 +37,8 @@ DEFAULT_CFG = {
     "llm_model": "qwen/qwen3-vl-30b",
     "embed_model": str(APP / "models" / "bge-m3"),
     "top_k": 8,
+    "files": [],            # single files added besides the folders
+    "min_semantic": 0.4,    # passages less similar than this are not shown
     "rescan_minutes": 10,
 }
 _mi = APP / ".miopen"
@@ -154,7 +156,7 @@ def embed(texts: list[str]) -> np.ndarray:
 IDX = {"ids": np.zeros(0, int), "emb": np.zeros((0, 1024), np.float16), "bm25": None, "tok": [],
        "meta": {}, "version": 0}
 _idx_lock = threading.Lock()
-TOKEN_RE = re.compile(r"\w+", re.UNICODE)
+TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)   # Pump_Manual_V1 -> pump, manual, v1
 
 
 def tokenize(s: str) -> list[str]:
@@ -190,6 +192,11 @@ def scan_files() -> list[Path]:
         for p in root.rglob("*"):
             if p.is_file() and p.suffix.lower() in exts and not p.name.startswith("~$"):
                 files.append(p)
+    seen = {str(p).lower() for p in files}
+    for f in CFG.get("files", []):
+        p = Path(f)
+        if p.is_file() and str(p).lower() not in seen:
+            files.append(p)
     return files
 
 
@@ -261,29 +268,131 @@ def indexer_loop() -> None:
         time.sleep(max(1, int(CFG.get("rescan_minutes", 10))) * 60)
 
 
+# ---------------------------------------------------------------- question analysis
+TRANSLIT_STRONG = set("""kak chto cto shto gde mne nuzen nuzhen nuzno nuzhno nuzna nado eto dlja dlya ili kakoj kakoi
+kakie kakaja kakaya pokazi pokazhi najdi naidi pochemu pocemu skolko kogda esli mozno mozhno podkluchit podkljuchit
+fajl fail nastroit rabotaet chem chom kakaja kto kuda otkroj pokazat""".split())
+TRANSLIT_WEAK = set("no ne net na po iz pri est v s k u i ot do o file".split())
+_TR = [("shch", "щ"), ("sch", "щ"), ("zh", "ж"), ("kh", "х"), ("ch", "ч"), ("sh", "ш"), ("ts", "ц"), ("ju", "ю"),
+       ("yu", "ю"), ("ja", "я"), ("ya", "я"), ("jo", "ё"), ("yo", "ё"), ("a", "а"), ("b", "б"), ("c", "ц"),
+       ("d", "д"), ("e", "е"), ("f", "ф"), ("g", "г"), ("h", "х"), ("i", "и"), ("j", "й"), ("k", "к"), ("l", "л"),
+       ("m", "м"), ("n", "н"), ("o", "о"), ("p", "п"), ("q", "к"), ("r", "р"), ("s", "с"), ("t", "т"), ("u", "у"),
+       ("v", "в"), ("w", "в"), ("x", "кс"), ("y", "ы"), ("z", "з"), ("'", "ь")]
+
+
+def is_translit(q: str) -> bool:
+    """Russian typed in Latin letters ("mne nuzen file ...")."""
+    if re.search(r"[а-яёäöüß]", q, re.I):
+        return False
+    w = tokenize(q)
+    strong = sum(t in TRANSLIT_STRONG for t in w)
+    weak = sum(t in TRANSLIT_WEAK for t in w)
+    return strong >= 2 or (strong >= 1 and (weak >= 1 or len(w) <= 5))
+
+
+def to_cyrillic(q: str) -> str:
+    s = q.lower()
+    for a, b in _TR:
+        s = s.replace(a, b)
+    return s
+
+
+def norm_name(s: str) -> str:
+    return re.sub(r"[\W_]+", "", s.lower())
+
+
+FILE_RE = re.compile(r"[\w\-.()]+\.(?:pdf|docx|txt|md|html?|csv)\b", re.I)
+
+
+def named_files(q: str) -> tuple[list[int], Optional[str]]:
+    """(ids of indexed documents named in the question, name of a file that is NOT indexed)."""
+    nq = norm_name(q)
+    mention = FILE_RE.search(q)
+    with db() as c:
+        rows = c.execute("SELECT id, path FROM docs").fetchall()
+    ids = []
+    for r in rows:
+        p = Path(r["path"])
+        full, stem = norm_name(p.name), norm_name(p.stem)
+        if full in nq or (len(stem) >= 8 and any(ch.isdigit() or ch in "_-" for ch in p.stem) and stem in nq):
+            ids.append(r["id"])
+    return ids, (mention.group(0) if mention and not ids else None)
+
+
 # ---------------------------------------------------------------- search + answer
-def search(q: str, k: int) -> list[dict]:
+def search(q: str, k: int, only_docs: Optional[list[int]] = None) -> list[dict]:
     with _idx_lock:
         ids, emb, bm, meta = IDX["ids"], IDX["emb"], IDX["bm25"], IDX["meta"]
     if not len(ids):
         return []
-    qv = embed([q])[0].astype(np.float32)
-    sem = emb.astype(np.float32) @ qv
-    sem_rank = np.argsort(-sem)[:50]
-    kw_rank = np.argsort(-bm.get_scores(tokenize(q)))[:50] if bm is not None else []
+    variants = [q] + ([to_cyrillic(q)] if is_translit(q) else [])
+    sem = (emb.astype(np.float32) @ embed(variants).astype(np.float32).T).max(axis=1)
+    kw = bm.get_scores(tokenize(q)) if bm is not None else np.zeros(len(ids))
+    allowed = np.ones(len(ids), bool)
+    if only_docs:
+        allowed = np.array([meta[int(i)]["doc_id"] in only_docs for i in ids], bool)
     score: dict[int, float] = {}
-    for r, i in enumerate(sem_rank):
+    for r, i in enumerate([i for i in np.argsort(-sem) if allowed[i]][:50]):
         score[i] = score.get(i, 0) + 1 / (60 + r)
-    for r, i in enumerate(kw_rank):
+    # only real keyword hits count: chunks without any matching word used to get points just for their position
+    for r, i in enumerate([i for i in np.argsort(-kw) if allowed[i] and kw[i] > 0][:50]):
         score[i] = score.get(i, 0) + 1 / (60 + r)
-    best = sorted(score, key=lambda i: -score[i])[:k]
+    best = sorted(score, key=lambda i: -score[i])
+    if not only_docs:
+        floor = float(CFG.get("min_semantic", 0.4))
+        best = [i for i in best if sem[i] >= floor]
     out = []
-    for i in best:
+    for i in best[:k]:
         m = meta[int(ids[i])]
         out.append({"chunk_id": int(ids[i]), "doc_id": m["doc_id"], "page": m["page"], "file": Path(m["path"]).name,
                     "path": m["path"], "text": m["text"], "score": round(float(score[i]), 4),
                     "semantic": round(float(sem[i]), 3)})
     return out
+
+
+# ---------------------------------------------------------------- find a file on this computer by name
+SKIP_DIRS = {"windows", "program files", "program files (x86)", "programdata", "appdata", "$recycle.bin",
+             "system volume information", "node_modules", ".git", "venv", ".venv", "site-packages", "__pycache__",
+             "recovery", "perflogs"}
+
+
+def find_on_disk(name: str, limit: int = 8, budget: float = 60.0) -> dict:
+    import difflib
+    import string
+    exts = {e.lower() for e in CFG["extensions"]}
+    want = norm_name(Path(name).stem)
+    words = {t for t in re.findall(r"[^\W_]+", Path(name).stem.lower()) if len(t) >= 3}
+    with db() as c:
+        indexed = {r["path"].lower() for r in c.execute("SELECT path FROM docs")}
+    home, want_ext = str(Path.home()), Path(name).suffix.lower()
+    # the user's own folder first, then every drive
+    roots = [home] + [f"{d}:\\" for d in string.ascii_uppercase if os.path.exists(f"{d}:\\")]
+    t0, found, complete = time.time(), [], True
+    for root in roots:
+        for cur, dirs, files in os.walk(root):
+            if time.time() - t0 > budget:
+                complete = False
+                break
+            dirs[:] = [d for d in dirs if d.lower() not in SKIP_DIRS and d[0] not in ".$"
+                       and (root == home or os.path.join(cur, d).lower() != home.lower())]
+            for f in files:
+                stem, ext = os.path.splitext(f)
+                if ext.lower() not in exts or f.startswith("~$"):
+                    continue
+                n = norm_name(stem)
+                hit = words & set(re.findall(r"[^\W_]+", stem.lower()))
+                if n != want and (not hit or ext.lower() != want_ext):
+                    continue
+                p = os.path.join(cur, f)
+                found.append({"path": p, "name": f, "exact": n == want, "hit": hit,
+                              "indexed": p.lower() in indexed})
+    # a rare word ("novastar") says more about the file than a common one ("service")
+    freq = {w: sum(w in f["hit"] for f in found) for w in words}
+    for f in found:
+        sim = difflib.SequenceMatcher(None, norm_name(Path(f["name"]).stem), want).ratio()
+        f["score"] = round(10.0 * f["exact"] + sum(1 / freq[w] ** 0.5 for w in f.pop("hit")) + 0.3 * sim, 3)
+    found.sort(key=lambda x: (-x["score"], len(x["path"])))
+    return {"files": found[:limit], "complete": complete}
 
 
 SYSTEM = ("Du bist der Wissensassistent von LinArt Labs. Beantworte die Frage NUR mit den nummerierten Quellen. "
@@ -298,6 +407,8 @@ _DE = re.compile(r"[äöüß]|\b(der|die|das|und|ist|wie|welche[rsmn]?|wird|nich
 def question_language(q: str) -> str:
     if re.search(r"[а-яё]", q, re.I):
         return "Russisch (русский язык)"
+    if is_translit(q):
+        return "Russisch (русский язык, kyrillische Schrift)"
     if _DE.search(q):
         return "Deutsch"
     return "Englisch (English)"
@@ -314,19 +425,39 @@ def llm(messages: list, max_tokens: int = 900) -> str:
 
 def answer(q: str) -> dict:
     t0 = time.time()
-    hits = search(q, int(CFG.get("top_k", 8)))
+    lang = question_language(q)[:3]
+
+    def say(ru: str, de: str, en: str, **extra) -> dict:
+        return {"answer": {"Rus": ru, "Deu": de}.get(lang, en), "sources": [], "found": False,
+                "elapsed": round(time.time() - t0, 1), **extra}
+
+    doc_ids, missing = named_files(q)
+    if missing:   # do not answer from some other document
+        return say(f"Файла **{missing}** нет в базе, поэтому ответить по нему я не могу.",
+                   f"Die Datei **{missing}** ist nicht indexiert, deshalb kann ich dazu nichts sagen.",
+                   f"The file **{missing}** is not indexed, so I cannot answer from it.",
+                   missing_file=missing)
+    hits = search(q, int(CFG.get("top_k", 8)), doc_ids or None)
+    if not hits and doc_ids:
+        return say("В этом файле нет текста, который можно прочитать (скорее всего, это скан).",
+                   "Diese Datei enthält keinen lesbaren Text (vermutlich ein Scan).",
+                   "This file has no readable text (probably a scan).")
     if not hits:
-        return {"answer": "Индекс пуст или ничего не найдено. / Nichts gefunden.", "sources": [], "elapsed": 0}
+        return say("В проиндексированных документах об этом ничего нет.",
+                   "Dazu steht nichts in den indexierten Dokumenten.",
+                   "The indexed documents contain nothing about this.")
     ctx = "\n\n".join(f"[{n}] ({h['file']}{', S. ' + str(h['page']) if h['page'] else ''})\n{h['text']}"
                       for n, h in enumerate(hits, 1))
     text = llm([{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": f"Quellen:\n{ctx}\n\nFrage: {q}\n\n"
                                             f"WICHTIG: Antworte ausschließlich auf {question_language(q)}."}])
+    cited = {int(x) for g in re.findall(r"\[([\d,\s]+)\]", text) for x in re.findall(r"\d+", g)}
     for n, h in enumerate(hits, 1):
         h["n"] = n
         h["url"] = f"/api/file/{h['doc_id']}" + (f"#page={h['page']}" if h["page"] else "")
-        h["snippet"] = h.pop("text")[:400]
-    return {"answer": text, "sources": hits, "elapsed": round(time.time() - t0, 1)}
+        h["cited"] = n in cited
+        h["snippet"] = h["text"][:400]
+    return {"answer": text, "sources": hits, "found": bool(cited), "elapsed": round(time.time() - t0, 1)}
 
 
 # ---------------------------------------------------------------- HTTP
@@ -375,7 +506,8 @@ def api_search(q: str, k: int = 8):
 @app.get("/api/docs")
 def docs():
     with db() as c:
-        return [dict(r) | {"name": Path(r["path"]).name} for r in
+        single = {f.lower() for f in CFG.get("files", [])}
+        return [dict(r) | {"name": Path(r["path"]).name, "single": r["path"].lower() in single} for r in
                 c.execute("SELECT id,path,pages,chunks,scanned_pages,indexed_at,error FROM docs ORDER BY path")]
 
 
@@ -388,6 +520,55 @@ def file(doc_id: int):
     p = Path(r["path"])
     media = "application/pdf" if p.suffix.lower() == ".pdf" else None
     return FileResponse(p, media_type=media, filename=p.name, content_disposition_type="inline")
+
+
+@app.get("/api/text/{doc_id}")
+def doc_text(doc_id: int):
+    """Extracted text for the built-in viewer (everything except PDF)."""
+    with db() as c:
+        r = c.execute("SELECT path FROM docs WHERE id=?", (doc_id,)).fetchone()
+    if not r or not Path(r["path"]).exists():
+        raise HTTPException(404, "not found")
+    return {"name": Path(r["path"]).name, "text": "\n\n".join(t for _, t in extract_pages(Path(r["path"])))}
+
+
+@app.get("/api/find")
+def api_find(name: str):
+    return find_on_disk(name)
+
+
+def wait_and_index() -> None:
+    while STATE["indexing"]:
+        time.sleep(0.2)
+    index_all()
+
+
+@app.post("/api/files")
+def add_file(body: dict = Body(...)):
+    p = Path((body.get("path") or "").strip().strip('"'))
+    if not p.is_file():
+        raise HTTPException(400, "Файл не найден: " + str(p))
+    if p.suffix.lower() not in {e.lower() for e in CFG["extensions"]}:
+        raise HTTPException(400, "Этот формат не поддерживается: " + p.suffix)
+    if str(p).lower() not in {f.lower() for f in CFG.get("files", [])}:
+        CFG["files"] = CFG.get("files", []) + [str(p)]
+        save_cfg(CFG)
+    wait_and_index()
+    with db() as c:
+        r = c.execute("SELECT id, chunks, scanned_pages, error FROM docs WHERE path=?", (str(p),)).fetchone()
+    if not r or r["error"]:
+        raise HTTPException(500, "Не удалось прочитать файл: " + ((r and r["error"]) or p.name))
+    return dict(r) | {"name": p.name}
+
+
+@app.post("/api/files/remove")
+def remove_file(body: dict = Body(...)):
+    """Takes a single file out of the index; the file itself is not touched."""
+    path = (body.get("path") or "").lower()
+    CFG["files"] = [f for f in CFG.get("files", []) if f.lower() != path]
+    save_cfg(CFG)
+    wait_and_index()
+    return {"ok": True}
 
 
 @app.post("/api/folders")

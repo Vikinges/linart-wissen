@@ -13,6 +13,12 @@ and answers questions in Russian, German or English with numbered citations `[1]
   each claim cited; answers in the language of the question.
 - **Cross-language** – ask in Russian about a German or English manual.
 - **Incremental indexing** – changed files are re-indexed automatically (default every 10 min) or on demand.
+- **Built-in viewer** - click a citation to open the document next to the answer at the right page; step through
+  all passages with the arrow buttons.
+- **No made-up matches** - passages below a similarity threshold are not used (`min_semantic` in the config).
+- **Finds missing files** - ask about a file that is not indexed and it searches your drives for that name
+  and offers to add it with one click.
+- **Russian in Latin letters** - "kak podkluchit wifi" is understood and answered in Russian.
 - **Clean web UI** at `http://127.0.0.1:7890` – ask, search, browse indexed documents, manage folders.
 
 ## Install (Windows 10/11, Python 3.12)
