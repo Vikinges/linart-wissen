@@ -1,0 +1,11 @@
+# the installable desktop program (app.py): no PyTorch, search model runs as ONNX on the CPU
+numpy
+onnxruntime
+tokenizers<1
+fastapi
+uvicorn
+rank-bm25
+pypdfium2
+python-docx
+beautifulsoup4
+pywebview

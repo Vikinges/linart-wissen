@@ -76,7 +76,7 @@ textarea:focus,input:focus{outline:none;border-color:var(--accent)}
     <div class="sec">
       <h2>Папки с документами</h2>
       <textarea id="folders" rows="3" spellcheck="false"></textarea>
-      <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" id="saveF">Сохранить и индексировать</button><button class="btn" id="reidx" title="Проверить новые и изменённые файлы">↻</button></div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px"><button class="btn" id="pickF" hidden>＋ Выбрать папку…</button><button class="btn" id="saveF">Сохранить и индексировать</button><button class="btn" id="reidx" title="Проверить новые и изменённые файлы">↻</button></div>
       <p class="hint">По одной папке на строку. PDF, DOCX, TXT, MD, HTML, CSV. Новые и изменённые файлы подхватываются каждые 10 минут. Скан без текстового слоя пока пропускается.</p>
     </div>
     <div class="sec" style="padding-bottom:6px"><h2 id="docsH">Документы</h2></div>
@@ -217,6 +217,10 @@ async function docs(){
 }
 $("#saveF").onclick = async () => { try{ await api("/api/folders", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({folders: $("#folders").value.split(/\n/)})}); toast("Сохранено, индексирую…"); }catch(e){ toast(e.message, "err"); } };
 $("#reidx").onclick = async () => { await api("/api/reindex", {method:"POST"}); toast("Проверяю файлы…"); };
+// only in the desktop program: a normal Windows folder dialog
+function desktop(){ const b = $("#pickF"); b.hidden = false; b.onclick = async () => { const f = await window.pywebview.api.pick_folder(); if(!f) return;
+  const have = $("#folders").value.split(/\n/).filter(x => x.trim()); if(!have.includes(f)) have.push(f); $("#folders").value = have.join("\n"); $("#saveF").click(); }; }
+if(window.pywebview && window.pywebview.api) desktop(); else window.addEventListener("pywebviewready", desktop);
 status(); docs(); setInterval(status, 3000); setInterval(docs, 10000);
 </script>
 </body>

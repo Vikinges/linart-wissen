@@ -13,3 +13,11 @@ models/
 .cache/
 config.json
 *.bak*
+
+# installer build
+build/venv/
+build/dist/
+build/work/
+build/output/
+build/version.txt
+build/preview.png

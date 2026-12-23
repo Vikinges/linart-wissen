@@ -26,25 +26,48 @@ for _s in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-APP = Path(__file__).resolve().parent
-DATA = APP / "data"
-DATA.mkdir(exist_ok=True)
+VERSION = "1.1.0"
+FROZEN = bool(getattr(sys, "frozen", False))          # running as the installed LinArtWissen.exe
+APP = Path(sys.executable).parent if FROZEN else Path(__file__).resolve().parent
+RES = Path(getattr(sys, "_MEIPASS", APP))             # static files
+if os.environ.get("WISSEN_DATA"):
+    DATA = Path(os.environ["WISSEN_DATA"])
+elif FROZEN:
+    DATA = Path(os.environ["LOCALAPPDATA"]) / "LinArt Wissen"
+else:
+    DATA = APP / "data"
+DATA.mkdir(parents=True, exist_ok=True)
 CFG_FILE = DATA / "config.json"
+
+
+def first_folder() -> str:
+    """The folder chosen in the installer, else Documents."""
+    try:
+        f = (DATA / "first_folder.txt").read_text(encoding="utf-8-sig").strip()
+        if f:
+            Path(f).mkdir(parents=True, exist_ok=True)
+            return f
+    except OSError:
+        pass
+    return str(Path.home() / "Documents")
+
+
 DEFAULT_CFG = {
-    "folders": [str(Path.home() / "Documents")],
+    "folders": [first_folder()],
     "extensions": [".pdf", ".docx", ".txt", ".md", ".html", ".htm", ".csv"],
     "llm_url": "http://127.0.0.1:1234/v1",
     "llm_model": "qwen/qwen3-vl-30b",
-    "embed_model": str(APP / "models" / "bge-m3"),
+    "embed_model": "",      # empty = models/bge-m3 (PyTorch, GPU) or models/bge-m3-onnx (CPU)
     "top_k": 8,
     "files": [],            # single files added besides the folders
     "min_semantic": 0.4,    # passages less similar than this are not shown
     "rescan_minutes": 10,
 }
-_mi = APP / ".miopen"
-_mi.mkdir(exist_ok=True)
-os.environ.setdefault("MIOPEN_USER_DB_PATH", str(_mi))
-os.environ.setdefault("MIOPEN_CUSTOM_CACHE_DIR", str(_mi))
+if not FROZEN:   # AMD GPU kernel cache for the PyTorch variant
+    _mi = APP / ".miopen"
+    _mi.mkdir(exist_ok=True)
+    os.environ.setdefault("MIOPEN_USER_DB_PATH", str(_mi))
+    os.environ.setdefault("MIOPEN_CUSTOM_CACHE_DIR", str(_mi))
 
 
 def load_cfg() -> dict:
@@ -82,6 +105,7 @@ with db() as c:
         pages INTEGER, chunks INTEGER, scanned_pages INTEGER, indexed_at TEXT, error TEXT);
     CREATE TABLE IF NOT EXISTS chunks(id INTEGER PRIMARY KEY, doc_id INTEGER, page INTEGER, text TEXT, emb BLOB);
     CREATE INDEX IF NOT EXISTS ix_chunks_doc ON chunks(doc_id);
+    CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
     """)
 
 # ---------------------------------------------------------------- text extraction
@@ -131,14 +155,68 @@ _embedder = None
 _emb_lock = threading.Lock()
 
 
+def embed_dir() -> Path:
+    p = CFG.get("embed_model")
+    if p and Path(p).is_dir():
+        return Path(p)
+    for name in ("bge-m3", "bge-m3-onnx"):
+        if (APP / "models" / name).is_dir():
+            return APP / "models" / name
+    raise FileNotFoundError("embedding model not found in " + str(APP / "models"))
+
+
+class OnnxEmbedder:
+    """bge-m3 as int8 ONNX on the CPU: no PyTorch, runs on any PC."""
+
+    def __init__(self, folder: Path):
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+        o = ort.SessionOptions()
+        o.intra_op_num_threads = max(1, (os.cpu_count() or 4) // 2)
+        o.enable_cpu_mem_arena = False      # give the memory back after a batch
+        self.s = ort.InferenceSession(str(folder / "model.onnx"), o, providers=["CPUExecutionProvider"])
+        self.inputs = {i.name for i in self.s.get_inputs()}
+        self.tok = Tokenizer.from_file(str(folder / "tokenizer.json"))
+        self.tok.enable_truncation(1024)
+        self.tok.enable_padding(pad_id=1, pad_token="<pad>")
+
+    def encode(self, texts, batch_size=8, **_):
+        order = sorted(range(len(texts)), key=lambda i: len(texts[i]))   # similar lengths together = less padding
+        out = np.zeros((len(texts), 1024), np.float32)
+        for a in range(0, len(order), batch_size):
+            part = order[a:a + batch_size]
+            enc = self.tok.encode_batch([texts[i] for i in part])
+            feed = {"input_ids": np.array([e.ids for e in enc], np.int64),
+                    "attention_mask": np.array([e.attention_mask for e in enc], np.int64)}
+            v = self.s.run(None, {k: x for k, x in feed.items() if k in self.inputs})[0]
+            v = v[:, 0] if v.ndim == 3 else v        # CLS token
+            out[part] = v / np.linalg.norm(v, axis=1, keepdims=True)
+        return out
+
+
+def check_embedding_model() -> None:
+    """Vectors of different models cannot be mixed: a changed model means a fresh index."""
+    tag = embed_dir().name
+    with _db_lock, db() as c:
+        r = c.execute("SELECT value FROM meta WHERE key='embedder'").fetchone()
+        old = r["value"] if r else "bge-m3"
+        if old != tag:
+            c.execute("DELETE FROM chunks")
+            c.execute("DELETE FROM docs")
+        c.execute("INSERT OR REPLACE INTO meta VALUES('embedder', ?)", (tag,))
+
+
 def embedder():
     global _embedder
     with _emb_lock:
+        if _embedder is None and (embed_dir() / "model.onnx").exists():
+            _embedder = OnnxEmbedder(embed_dir())
+            print("[wissen] embedder ready on cpu (onnx)", flush=True)
         if _embedder is None:
             import torch
             from sentence_transformers import SentenceTransformer
             dev = "cuda" if torch.cuda.is_available() else "cpu"
-            m = SentenceTransformer(CFG["embed_model"], device=dev)
+            m = SentenceTransformer(str(embed_dir()), device=dev)
             if dev == "cuda":
                 m = m.half()
             _embedder = m
@@ -260,6 +338,7 @@ def index_all() -> None:
 
 
 def indexer_loop() -> None:
+    check_embedding_model()
     while True:
         try:
             index_all()
@@ -414,8 +493,28 @@ def question_language(q: str) -> str:
     return "Englisch (English)"
 
 
-def llm(messages: list, max_tokens: int = 900) -> str:
-    body = {"model": CFG["llm_model"], "messages": messages, "temperature": 0.2, "max_tokens": max_tokens}
+def pick_model() -> str:
+    """Prefer a chat model that is already in memory, then the configured one, then any installed one."""
+    want = CFG["llm_model"]
+    try:
+        base = CFG["llm_url"].rstrip("/").removesuffix("/v1")
+        with urllib.request.urlopen(base + "/api/v0/models", timeout=3) as r:
+            models = [m for m in json.loads(r.read())["data"] if m.get("type") in ("llm", "vlm")]
+    except Exception:       # not LM Studio
+        return want
+    # small autocomplete / code models are no use for answering questions
+    good = [m for m in models if not re.search(r"coder|[-_ ][0-2](\.\d+)?b\b", m["id"], re.I)] or models
+    loaded = [m["id"] for m in good if m.get("state") == "loaded"]
+    if want in loaded:
+        return want
+    if loaded:
+        return loaded[0]
+    ids = [m["id"] for m in good]
+    return want if want in ids or not ids else ids[0]
+
+
+def llm(messages: list, max_tokens: int = 3000) -> str:
+    body = {"model": pick_model(), "messages": messages, "temperature": 0.2, "max_tokens": max_tokens}
     req = urllib.request.Request(CFG["llm_url"] + "/chat/completions", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=300) as r:
@@ -469,7 +568,12 @@ app = FastAPI(title="LinArt Wissen")
 
 @app.get("/", response_class=HTMLResponse)
 def index():
-    return (APP / "static" / "index.html").read_text(encoding="utf-8")
+    return (RES / "static" / "index.html").read_text(encoding="utf-8")
+
+
+@app.get("/api/version")
+def version():
+    return {"app": "linart-wissen", "version": VERSION}
 
 
 @app.get("/api/status")
@@ -484,7 +588,7 @@ def status():
     except Exception:
         pass
     return {"docs": d["n"], "chunks": d["ch"], "scanned_pages": d["sc"], "doc_errors": d["er"] or 0,
-            "folders": CFG["folders"], "llm_ok": llm_ok, "llm_model": CFG["llm_model"], **STATE}
+            "folders": CFG["folders"], "llm_ok": llm_ok, "llm_model": CFG["llm_model"], "version": VERSION, **STATE}
 
 
 @app.post("/api/ask")
@@ -495,7 +599,7 @@ def ask(body: dict = Body(...)):
     try:
         return answer(q)
     except urllib.error.URLError:
-        raise HTTPException(503, "LM Studio nicht erreichbar (Server an Port 1234 starten, Modell laden)")
+        raise HTTPException(503, "LM Studio не отвечает: запустите его, включите сервер (порт 1234) и скачайте модель")
 
 
 @app.get("/api/search")

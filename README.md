@@ -21,7 +21,21 @@ and answers questions in Russian, German or English with numbered citations `[1]
 - **Russian in Latin letters** - "kak podkluchit wifi" is understood and answered in Russian.
 - **Clean web UI** at `http://127.0.0.1:7890` – ask, search, browse indexed documents, manage folders.
 
-## Install (Windows 10/11, Python 3.12)
+## Install on Windows (setup.exe)
+
+Download **LinArtWissen-Setup** from the [latest release](https://github.com/Vikinges/linart-wissen/releases/latest) and run it.
+No Python, no graphics card and no administrator rights needed; the search model is included.
+For the answers, install [LM Studio](https://lmstudio.ai), download a chat model and start its local server.
+
+- The setup is in English, German and Russian. The program window itself is in Russian so far.
+- The setup is not code-signed yet, so Windows may show "Unknown publisher" (*More info* > *Run anyway*).
+  The SHA-256 checksum is in the release notes.
+- This version searches on the CPU. For very large document folders use the Python version below with a GPU.
+- Settings and index are in `%LOCALAPPDATA%\LinArt Wissen`. Your documents are only read, never changed.
+
+Build it yourself: `powershell -ExecutionPolicy Bypass -File build\build.ps1` (needs Python 3.12 and Inno Setup 6.6+).
+
+## Install from source (Windows 10/11, Python 3.12)
 
 ```powershell
 git clone https://github.com/Vikinges/linart-wissen.git
