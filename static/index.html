@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="auto">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -15,6 +15,9 @@ button,input,textarea{font:inherit;color:inherit} [hidden]{display:none!importan
 .spacer{flex:1}
 .pill{display:flex;align-items:center;gap:8px;padding:5px 12px;border:1px solid var(--line);border-radius:99px;background:var(--sunken);font-size:12.5px;color:var(--muted)}
 .pill i{width:8px;height:8px;border-radius:50%;background:var(--faint)} .pill.ok i{background:var(--ok)} .pill.bad i{background:var(--err)} .pill.busy i{background:var(--warn)}
+.lang{display:flex;border:1px solid var(--line);border-radius:99px;overflow:hidden;background:var(--sunken)}
+.lang button{background:none;border:0;padding:5px 10px;font-size:12px;color:var(--muted);cursor:pointer} .lang button:hover{color:var(--text)}
+.lang button[aria-pressed=true]{background:var(--accent-soft);color:var(--accent);font-weight:650}
 .app{display:grid;grid-template-columns:330px minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:calc(100vh - 52px)}
 .app.split{grid-template-columns:330px minmax(0,1fr) minmax(0,1.1fr)}
 @media(max-width:1700px){.app.split{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr)} .app.split .side{display:none}}
@@ -68,40 +71,112 @@ textarea:focus,input:focus{outline:none;border-color:var(--accent)}
 <body>
 <header class="top">
   <div class="brand"><svg width="28" height="26" viewBox="0 0 30 28" aria-hidden="true"><path d="M1.5 26 L11 11 L15 16.5 L20 7 L28.5 26 Z" fill="#3a4654"/><path d="M20 7 L16.6 13.4 L18.4 12.6 L20 14.6 L21.8 12.4 L23.2 13.1 Z" fill="#fff"/><path d="M1.5 26 H28.5" stroke="var(--accent)" stroke-width="1.6"/></svg>LINART <span>WISSEN</span></div>
+  <div class="lang" id="views" role="group"><button data-v="docs" aria-pressed="true" data-t="vdocs"></button><button data-v="clean" aria-pressed="false" data-t="vclean"></button></div>
   <div class="spacer"></div>
+  <div class="lang" id="lang" role="group" data-tt="language"><button data-l="en">EN</button><button data-l="de">DE</button><button data-l="ru">RU</button></div>
   <div class="pill" id="pill"><i></i><span id="pillT">…</span></div>
 </header>
 <main class="app">
   <aside class="side">
     <div class="sec">
-      <h2>Папки с документами</h2>
+      <h2 data-t="folders"></h2>
       <textarea id="folders" rows="3" spellcheck="false"></textarea>
-      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px"><button class="btn" id="pickF" hidden>＋ Выбрать папку…</button><button class="btn" id="saveF">Сохранить и индексировать</button><button class="btn" id="reidx" title="Проверить новые и изменённые файлы">↻</button></div>
-      <p class="hint">По одной папке на строку. PDF, DOCX, TXT, MD, HTML, CSV. Новые и изменённые файлы подхватываются каждые 10 минут. Скан без текстового слоя пока пропускается.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px"><button class="btn" id="pickF" data-t="pick" hidden></button><button class="btn" id="saveF" data-t="save"></button><button class="btn" id="reidx" data-tt="rescan">↻</button></div>
+      <p class="hint" data-t="fhint"></p>
     </div>
-    <div class="sec" style="padding-bottom:6px"><h2 id="docsH">Документы</h2></div>
+    <div class="sec" style="padding-bottom:6px"><h2 id="docsH" data-t="docs"></h2></div>
     <div class="docs" id="docs"></div>
   </aside>
   <section class="main">
     <div class="thread" id="thread">
-      <div class="empty" id="empty"><b>Спросите свои документы</b>Ответ строится только по вашим файлам, со ссылками на страницу. Всё работает локально: поиск на GPU, ответ — модель в LM Studio.
+      <div class="empty" id="empty"><b data-t="hello"></b><span data-t="hello2"></span>
         <div class="ex" id="ex"></div></div>
     </div>
-    <div class="ask"><form id="form"><textarea id="q" placeholder="Вопрос на русском, немецком или английском…  (Enter — отправить, Shift+Enter — новая строка)"></textarea><button class="btn primary" id="go">Спросить</button></form></div>
+    <div class="ask"><form id="form"><textarea id="q" placeholder=""></textarea><button class="btn primary" id="go" data-t="ask"></button></form></div>
   </section>
   <aside class="viewer" id="viewer" hidden>
-    <div class="vbar"><span id="vName"></span><button class="btn" id="vPrev" title="Предыдущее место (←)">◀</button><span id="vPos"></span><button class="btn" id="vNext" title="Следующее место (→)">▶</button><a class="btn" id="vOpen" target="_blank" title="Открыть в новой вкладке">↗</a><button class="btn" id="vClose" title="Закрыть (Esc)">✕</button></div>
+    <div class="vbar"><span id="vName"></span><button class="btn" id="vPrev" data-tt="prev">◀</button><span id="vPos"></span><button class="btn" id="vNext" data-tt="next">▶</button><a class="btn" id="vOpen" target="_blank" data-tt="tab">↗</a><button class="btn" id="vClose" data-tt="close">✕</button></div>
     <div id="vText"></div>
     <div id="vBody"></div>
   </aside>
 </main>
+<iframe id="clean" title="Cleanup" hidden style="width:100%;height:calc(100vh - 52px);border:0;display:block"></iframe>
 <div class="toasts" id="toasts"></div>
 <script>
 "use strict";
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+// ---- window language: from Windows / the browser, or chosen in the header
+const T = {
+ vdocs: {en:"Documents", de:"Dokumente", ru:"Документы"},
+ vclean: {en:"Cleanup", de:"Aufräumen", ru:"Очистка"},
+ folders: {en:"Document folders", de:"Dokumentordner", ru:"Папки с документами"},
+ pick: {en:"＋ Choose folder…", de:"＋ Ordner wählen…", ru:"＋ Выбрать папку…"},
+ save: {en:"Save and index", de:"Speichern und indexieren", ru:"Сохранить и индексировать"},
+ rescan: {en:"Check for new and changed files", de:"Neue und geänderte Dateien prüfen", ru:"Проверить новые и изменённые файлы"},
+ fhint: {en:"One folder per line. PDF, DOCX, TXT, MD, HTML, CSV. New and changed files are picked up every 10 minutes. Scans without a text layer are skipped for now.",
+  de:"Ein Ordner pro Zeile. PDF, DOCX, TXT, MD, HTML, CSV. Neue und geänderte Dateien werden alle 10 Minuten übernommen. Scans ohne Textebene werden vorerst übersprungen.",
+  ru:"По одной папке на строку. PDF, DOCX, TXT, MD, HTML, CSV. Новые и изменённые файлы подхватываются каждые 10 минут. Скан без текстового слоя пока пропускается."},
+ docs: {en:"Documents", de:"Dokumente", ru:"Документы"},
+ hello: {en:"Ask your documents", de:"Fragen Sie Ihre Dokumente", ru:"Спросите свои документы"},
+ hello2: {en:"The answer is built only from your files, with links to the page. Everything runs on this PC; the answer is written by a model in LM Studio.",
+  de:"Die Antwort entsteht nur aus Ihren Dateien, mit Verweis auf die Seite. Alles läuft auf diesem PC; die Antwort schreibt ein Modell in LM Studio.",
+  ru:"Ответ строится только по вашим файлам, со ссылками на страницу. Всё работает на этом компьютере; ответ пишет модель в LM Studio."},
+ ph: {en:"Question in English, German or Russian…  (Enter to send, Shift+Enter for a new line)", de:"Frage auf Deutsch, Englisch oder Russisch…  (Enter = senden, Umschalt+Enter = neue Zeile)", ru:"Вопрос на русском, немецком или английском…  (Enter — отправить, Shift+Enter — новая строка)"},
+ ask: {en:"Ask", de:"Fragen", ru:"Спросить"},
+ prev: {en:"Previous passage (←)", de:"Vorherige Stelle (←)", ru:"Предыдущее место (←)"},
+ next: {en:"Next passage (→)", de:"Nächste Stelle (→)", ru:"Следующее место (→)"},
+ tab: {en:"Open in the browser", de:"Im Browser öffnen", ru:"Открыть в браузере"},
+ close: {en:"Close (Esc)", de:"Schließen (Esc)", ru:"Закрыть (Esc)"},
+ language: {en:"Language", de:"Sprache", ru:"Язык"},
+ working: {en:"searching the documents and writing the answer…", de:"suche in den Dokumenten und formuliere die Antwort…", ru:"ищу в документах и формулирую ответ…"},
+ page: {en:"p. {0}", de:"S. {0}", ru:"стр. {0}"},
+ pages: {en:"{0} p.", de:"{0} S.", ru:"{0} стр."},
+ scans: {en:"{0} scanned", de:"{0} Scan", ru:"{0} скан"},
+ sec: {en:"{0} s", de:"{0} s", ru:"{0} с"},
+ more: {en:"Other similar passages", de:"Weitere ähnliche Stellen", ru:"Другие похожие места"},
+ similar: {en:"Similar passages", de:"Ähnliche Stellen", ru:"Похожие места"},
+ looking: {en:"looking for “{0}” on this computer…", de:"suche „{0}“ auf dem Computer…", ru:"ищу «{0}» на компьютере…"},
+ exact: {en:"Found this file:", de:"Diese Datei gefunden:", ru:"Нашёл этот файл:"},
+ like: {en:"This exact file was not found. Similar ones:", de:"Genau diese Datei wurde nicht gefunden. Ähnliche:", ru:"Точно такого файла не нашёл. Похожие:"},
+ none: {en:"Neither this file nor a similar one was found.", de:"Weder diese noch eine ähnliche Datei gefunden.", ru:"Ни этого файла, ни похожих не нашёл."},
+ partly: {en:"The drive is large, only a part of it was checked.", de:"Das Laufwerk ist groß, nur ein Teil wurde geprüft.", ru:"Диск большой, проверена только часть."},
+ askit: {en:"Ask about it", de:"Dazu fragen", ru:"Спросить по нему"},
+ addask: {en:"Add and ask", de:"Hinzufügen und fragen", ru:"Добавить и спросить"},
+ scan1: {en:"There is no text in this file, it looks like a scan", de:"Die Datei enthält keinen Text, vermutlich ein Scan", ru:"В файле нет текста — похоже, это скан"},
+ scan2: {en:"Scan without text", de:"Scan ohne Text", ru:"Скан без текста"},
+ added: {en:"Added ✓", de:"Hinzugefügt ✓", ru:"В базе ✓"},
+ retry: {en:"Try again", de:"Nochmal", ru:"Повторить"},
+ removed: {en:"Removed from the index, the file itself is untouched", de:"Aus dem Index entfernt, die Datei selbst bleibt unberührt", ru:"Убрано из базы, сам файл не тронут"},
+ remove: {en:"Remove from the index", de:"Aus dem Index entfernen", ru:"Убрать из базы"},
+ offline: {en:"program is not responding", de:"Programm antwortet nicht", ru:"сервер не отвечает"},
+ indexing: {en:"indexing {0}/{1}: {2}", de:"indexiere {0}/{1}: {2}", ru:"индексирую {0}/{1}: {2}"},
+ stat: {en:"{0} doc. · {1} passages", de:"{0} Dok. · {1} Stellen", ru:"{0} док. · {1} фрагм."},
+ nolm: {en:"LM Studio is not running", de:"LM Studio läuft nicht", ru:"LM Studio не запущен"},
+ error: {en:"error", de:"Fehler", ru:"ошибка"},
+ empty: {en:"Nothing here yet: put files into the folder above.", de:"Noch leer: Legen Sie Dateien in den Ordner oben.", ru:"Пока пусто — положите файлы в папку выше."},
+ saved: {en:"Saved, indexing…", de:"Gespeichert, indexiere…", ru:"Сохранено, индексирую…"},
+ checking: {en:"Checking the files…", de:"Prüfe die Dateien…", ru:"Проверяю файлы…"},
+ err_lm: {en:"LM Studio is not responding: start it, turn on its local server (port 1234) and download a model.", de:"LM Studio antwortet nicht: starten, den lokalen Server einschalten (Port 1234) und ein Modell laden.", ru:"LM Studio не отвечает: запустите его, включите сервер (порт 1234) и скачайте модель."},
+ err_empty: {en:"The question is empty", de:"Die Frage ist leer", ru:"Вопрос пустой"},
+ err_lang: {en:"Unknown language", de:"Unbekannte Sprache", ru:"Неизвестный язык"},
+ err_nofile: {en:"File not found: {0}", de:"Datei nicht gefunden: {0}", ru:"Файл не найден: {0}"},
+ err_format: {en:"This format is not supported: {0}", de:"Dieses Format wird nicht unterstützt: {0}", ru:"Этот формат не поддерживается: {0}"},
+ err_read: {en:"The file could not be read: {0}", de:"Die Datei konnte nicht gelesen werden: {0}", ru:"Не удалось прочитать файл: {0}"},
+ err_nofolder: {en:"Folder not found: {0}", de:"Ordner nicht gefunden: {0}", ru:"Папка не найдена: {0}"},
+};
+let LANG = document.documentElement.lang;
+if(!T.ask[LANG]){ LANG = (navigator.language || "en").slice(0, 2).toLowerCase(); if(!T.ask[LANG]) LANG = "en"; }
+const t = (k, ...a) => T[k][LANG].replace(/\{(\d)\}/g, (m, i) => a[i] ?? "");
+function applyLang(){
+  document.documentElement.lang = LANG;
+  document.querySelectorAll("[data-t]").forEach(e => e.textContent = t(e.dataset.t));
+  document.querySelectorAll("[data-tt]").forEach(e => { e.title = t(e.dataset.tt); e.setAttribute("aria-label", e.title); });
+  $("#q").placeholder = t("ph");
+  document.querySelectorAll("#lang button").forEach(b => b.setAttribute("aria-pressed", b.dataset.l === LANG));
+}
 function toast(m,k){ const e=document.createElement("div"); e.className="toast "+(k||""); e.textContent=m; $("#toasts").appendChild(e); setTimeout(()=>e.remove(), 7000); }
-async function api(p,o){ const r=await fetch(p,o); let d=null; try{d=await r.json()}catch(e){} if(!r.ok) throw new Error((d&&d.detail)||r.statusText); return d; }
+async function api(p,o){ const r=await fetch(p,o); let d=null; try{d=await r.json()}catch(e){} if(!r.ok){ const x=d&&d.detail; throw new Error(x&&T["err_"+x.code] ? t("err_"+x.code, x.arg) : (typeof x==="string"&&x)||r.statusText); } return d; }
 const EX = ["Как подключить устройство к Wi-Fi?","Welche Schritte braucht die WLAN-Einrichtung der Wärmepumpe?","What does the indicator light mean during pairing?"];
 $("#ex").innerHTML = EX.map(x => `<button>${esc(x)}</button>`).join("");
 $("#ex").querySelectorAll("button").forEach(b => b.onclick = () => { $("#q").value = b.textContent; ask(); });
@@ -111,7 +186,7 @@ function md(text, sources){
   let h = esc(text);
   h = h.replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
   h = h.replace(/\[(\d{1,2}(?:\s*,\s*\d{1,2})+)\]/g, (m, g) => g.split(/\s*,\s*/).map(n => `[${n}]`).join(""));
-  h = h.replace(/\[(\d{1,2})\]/g, (m, n) => { const s = sources.find(x => x.n === +n); return s ? `<a class="cite" data-n="${n}" href="${esc(s.url)}" target="_blank" title="${esc(s.file + (s.page ? ", S. " + s.page : ""))}">${n}</a>` : m; });
+  h = h.replace(/\[(\d{1,2})\]/g, (m, n) => { const s = sources.find(x => x.n === +n); return s ? `<a class="cite" data-n="${n}" href="${esc(s.url)}" target="_blank" title="${esc(s.file + (s.page ? ", " + t("page", s.page) : ""))}">${n}</a>` : m; });
   const lines = h.split(/\n/); let out = "", inList = false;
   for(const l of lines){
     const m = l.match(/^\s*(?:[-*•]|\d+[.)])\s+(.*)/);
@@ -124,7 +199,7 @@ async function ask(text){
   const q = (text || $("#q").value).trim(); if(!q || $("#go").disabled) return;
   $("#empty").hidden = true; $("#q").value = ""; $("#go").disabled = true;
   const box = document.createElement("div");
-  box.innerHTML = `<div class="q">${esc(q)}</div><div class="a"><span class="spin"></span> <span style="color:var(--muted)">ищу в документах и формулирую ответ…</span></div>`;
+  box.innerHTML = `<div class="q">${esc(q)}</div><div class="a"><span class="spin"></span> <span style="color:var(--muted)">${t("working")}</span></div>`;
   $("#thread").appendChild(box); box.scrollIntoView({behavior:"smooth", block:"end"});
   try{
     const r = await api("/api/ask", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({q})});
@@ -138,33 +213,33 @@ $("#q").addEventListener("keydown", e => { if(e.key === "Enter" && !e.shiftKey){
 
 // ---- result list and built-in viewer
 const plain = s => String(s.text || s.snippet || "").replace(/^\[[^\]]*\]\s*/, "");
-const srcRow = s => `<button type="button" class="src" data-n="${s.n}"><b>${s.n}</b><div>${esc(s.file)}${s.page ? " · стр. " + s.page : ""}<small>${esc(plain(s))}</small></div></button>`;
+const srcRow = s => `<button type="button" class="src" data-n="${s.n}"><b>${s.n}</b><div>${esc(s.file)}${s.page ? " · " + t("page", s.page) : ""}<small>${esc(plain(s))}</small></div></button>`;
 function renderAnswer(box, q, r){
   const all = r.sources, cited = all.filter(s => s.cited), rest = all.filter(s => !s.cited), a = box.querySelector(".a");
   a.innerHTML = md(r.answer, all)
     + (cited.length ? `<div class="srcs">${cited.map(srcRow).join("")}</div>` : "")
-    + (rest.length ? `<details class="more"><summary>${cited.length ? "Другие похожие места" : "Похожие места"} (${rest.length})</summary><div class="srcs">${rest.map(srcRow).join("")}</div></details>` : "")
-    + `<div class="found"></div><div class="meta">${r.elapsed} с</div>`;
+    + (rest.length ? `<details class="more"><summary>${t(cited.length ? "more" : "similar")} (${rest.length})</summary><div class="srcs">${rest.map(srcRow).join("")}</div></details>` : "")
+    + `<div class="found"></div><div class="meta">${t("sec", r.elapsed)}</div>`;
   const order = [...cited, ...rest];
   a.querySelectorAll("[data-n]").forEach(el => el.onclick = e => { e.preventDefault(); openViewer(order, order.findIndex(s => s.n === +el.dataset.n)); });
   if(r.missing_file) findFile(a.querySelector(".found"), r.missing_file, q);
 }
 async function findFile(host, name, q){
-  host.innerHTML = `<span class="spin"></span> <span class="hint">ищу «${esc(name)}» на компьютере…</span>`;
+  host.innerHTML = `<span class="spin"></span> <span class="hint">${esc(t("looking", name))}</span>`;
   try{
     const r = await api("/api/find?name=" + encodeURIComponent(name));
     const exact = r.files.some(f => f.exact);
     host.innerHTML = (r.files.length
-      ? `<p>${exact ? "Нашёл этот файл:" : "Точно такого файла не нашёл. Похожие:"}</p><div class="srcs">` + r.files.map((f, i) =>
-        `<div class="cand"><div>${esc(f.name)}<small>${esc(f.path)}</small></div><button class="btn" data-i="${i}">${f.indexed ? "Спросить по нему" : "Добавить и спросить"}</button></div>`).join("") + `</div>`
-      : `<p>Ни этого файла, ни похожих не нашёл.</p>`) + (r.complete ? "" : `<p class="hint">Диск большой, проверена только часть.</p>`);
+      ? `<p>${t(exact ? "exact" : "like")}</p><div class="srcs">` + r.files.map((f, i) =>
+        `<div class="cand"><div>${esc(f.name)}<small>${esc(f.path)}</small></div><button class="btn" data-i="${i}">${t(f.indexed ? "askit" : "addask")}</button></div>`).join("") + `</div>`
+      : `<p>${t("none")}</p>`) + (r.complete ? "" : `<p class="hint">${t("partly")}</p>`);
     host.querySelectorAll("[data-i]").forEach(b => b.onclick = async () => {
       const f = r.files[+b.dataset.i]; b.disabled = true; b.innerHTML = `<span class="spin"></span>`;
       try{
         if(!f.indexed){ const d = await api("/api/files", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({path: f.path})});
-          if(!d.chunks){ toast("В файле нет текста — похоже, это скан", "err"); b.textContent = "Скан без текста"; docs(); return; } }
-        docs(); b.textContent = "В базе ✓"; ask(q.replace(name, f.name));
-      }catch(e){ toast(e.message, "err"); b.disabled = false; b.textContent = "Повторить"; }
+          if(!d.chunks){ toast(t("scan1"), "err"); b.textContent = t("scan2"); docs(); return; } }
+        docs(); b.textContent = t("added"); ask(q.replace(name, f.name));
+      }catch(e){ toast(e.message, "err"); b.disabled = false; b.textContent = t("retry"); }
     });
   }catch(e){ host.innerHTML = `<span class="hint">${esc(e.message)}</span>`; }
 }
@@ -173,7 +248,7 @@ function openViewer(list, i){ V.list = list; V.i = i; V.doc = null; $("#viewer")
 function closeViewer(){ $("#viewer").hidden = true; $(".app").classList.remove("split"); $("#vBody").innerHTML = ""; }
 async function showHit(){
   const s = V.list[V.i]; if(!s) return;
-  $("#vName").textContent = s.file + (s.page ? " · стр. " + s.page : ""); $("#vName").title = s.path || s.file;
+  $("#vName").textContent = s.file + (s.page ? " · " + t("page", s.page) : ""); $("#vName").title = s.path || s.file;
   $("#vPos").textContent = `${V.i + 1} / ${V.list.length}`; $("#vPrev").disabled = V.i === 0; $("#vNext").disabled = V.i === V.list.length - 1;
   $("#vOpen").href = s.url; $("#vText").textContent = plain(s); $("#vText").scrollTop = 0; $("#vText").hidden = !plain(s);
   const body = $("#vBody"), key = s.doc_id + ":" + (s.page || ""); if(V.doc === key && s.page) return; V.doc = key;
@@ -197,31 +272,37 @@ document.addEventListener("keydown", e => {
 });
 $("#docs").addEventListener("click", async e => {
   const x = e.target.closest("[data-rm]"), a = e.target.closest("[data-doc]");
-  if(x){ e.preventDefault(); await api("/api/files/remove", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({path: x.dataset.rm})}); toast("Убрано из базы, сам файл не тронут"); docs(); }
+  if(x){ e.preventDefault(); await api("/api/files/remove", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({path: x.dataset.rm})}); toast(t("removed")); docs(); }
   else if(a){ e.preventDefault(); openViewer([{file: a.textContent, doc_id: +a.dataset.doc, url: a.getAttribute("href"), n: 1}], 0); }
 });
 
 let foldersLoaded = false;
 async function status(){
-  let s; try{ s = await api("/api/status"); }catch(e){ $("#pill").className = "pill bad"; $("#pillT").textContent = "сервер не отвечает"; return; }
+  let s; try{ s = await api("/api/status"); }catch(e){ $("#pill").className = "pill bad"; $("#pillT").textContent = t("offline"); return; }
   if(!foldersLoaded){ $("#folders").value = s.folders.join("\n"); foldersLoaded = true; }
   const p = $("#pill"); p.className = "pill " + (s.indexing ? "busy" : (s.llm_ok ? "ok" : "bad"));
-  $("#pillT").textContent = s.indexing ? `индексирую ${s.done}/${s.total}: ${s.current || ""}` :
-    `${s.docs} док. · ${s.chunks} фрагм.` + (s.llm_ok ? " · LM Studio ✓" : " · LM Studio не запущен");
+  $("#pillT").textContent = s.indexing ? t("indexing", s.done, s.total, s.current || "") :
+    t("stat", s.docs, s.chunks) + " · " + (s.llm_ok ? "LM Studio ✓" : t("nolm"));
 }
 async function docs(){
   try{ const d = await api("/api/docs");
-    $("#docsH").textContent = `Документы (${d.length})`;
-    $("#docs").innerHTML = d.map(x => `<div class="doc ${x.error ? "err" : ""}" title="${esc(x.path)}"><a href="/api/file/${x.id}" data-doc="${x.id}">${esc(x.name)}</a><small>${x.error ? "ошибка" : (x.pages ? x.pages + " стр." : "") + (x.scanned_pages ? " · " + x.scanned_pages + " скан" : "")}${x.single ? ` <button class="rm" data-rm="${esc(x.path)}" title="Убрать из базы">✕</button>` : ""}</small></div>`).join("") || `<p class="hint" style="padding:0 6px">Пока пусто — положите файлы в папку слева.</p>`;
+    $("#docsH").textContent = `${t("docs")} (${d.length})`;
+    $("#docs").innerHTML = d.map(x => `<div class="doc ${x.error ? "err" : ""}" title="${esc(x.path)}"><a href="/api/file/${x.id}" data-doc="${x.id}">${esc(x.name)}</a><small>${x.error ? t("error") : (x.pages ? t("pages", x.pages) : "") + (x.scanned_pages ? " · " + t("scans", x.scanned_pages) : "")}${x.single ? ` <button class="rm" data-rm="${esc(x.path)}" title="${t("remove")}">✕</button>` : ""}</small></div>`).join("") || `<p class="hint" style="padding:0 6px">${t("empty")}</p>`;
   }catch(e){}
 }
-$("#saveF").onclick = async () => { try{ await api("/api/folders", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({folders: $("#folders").value.split(/\n/)})}); toast("Сохранено, индексирую…"); }catch(e){ toast(e.message, "err"); } };
-$("#reidx").onclick = async () => { await api("/api/reindex", {method:"POST"}); toast("Проверяю файлы…"); };
+$("#saveF").onclick = async () => { try{ await api("/api/folders", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({folders: $("#folders").value.split(/\n/)})}); toast(t("saved")); }catch(e){ toast(e.message, "err"); } };
+$("#reidx").onclick = async () => { await api("/api/reindex", {method:"POST"}); toast(t("checking")); };
 // only in the desktop program: a normal Windows folder dialog
 function desktop(){ const b = $("#pickF"); b.hidden = false; b.onclick = async () => { const f = await window.pywebview.api.pick_folder(); if(!f) return;
   const have = $("#folders").value.split(/\n/).filter(x => x.trim()); if(!have.includes(f)) have.push(f); $("#folders").value = have.join("\n"); $("#saveF").click(); }; }
 if(window.pywebview && window.pywebview.api) desktop(); else window.addEventListener("pywebviewready", desktop);
-status(); docs(); setInterval(status, 3000); setInterval(docs, 10000);
+$("#lang").onclick = e => { const l = e.target.dataset.l; if(!l) return; LANG = l; applyLang(); status(); docs(); if($("#clean").src) $("#clean").contentWindow.postMessage({lang: l}, location.origin); api("/api/lang", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({lang: l})}).catch(() => {}); };
+// ---- Documents | Cleanup
+function view(v){ const c = v === "clean"; $(".app").style.display = c ? "none" : ""; $("#clean").hidden = !c; if(c && !$("#clean").getAttribute("src")) $("#clean").src = "/cleanup";
+  document.querySelectorAll("#views button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === v)); }
+$("#views").onclick = e => { if(e.target.dataset.v) view(e.target.dataset.v); };
+if(location.hash === "#cleanup") view("clean");
+applyLang(); status(); docs(); setInterval(status, 3000); setInterval(docs, 10000);
 </script>
 </body>
 </html>

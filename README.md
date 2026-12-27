@@ -21,17 +21,32 @@ and answers questions in Russian, German or English with numbered citations `[1]
 - **Russian in Latin letters** - "kak podkluchit wifi" is understood and answered in Russian.
 - **Clean web UI** at `http://127.0.0.1:7890` – ask, search, browse indexed documents, manage folders.
 
+### Cleanup of the PC (Windows)
+
+The **Cleanup** view shows what fills the disk and slows the PC down. Nothing is deleted until you select it and confirm.
+
+- **Junk** - temp files older than a few days, crash reports, graphics, browser and package caches, recycle bin.
+- **Old folders** - folders over 1 GB in which nothing was changed or added for 60 days (both adjustable).
+- **Duplicates** - exact copies, compared by content; one copy always stays.
+- **What takes space** - folder tree and the largest files; a local model can explain what a folder is.
+- **Autostart** - the same switch as in Task Manager, with memory use and entries that start twice.
+- **Registry** - only entries of programs that no longer exist, with backup and restore. No "deep cleaning".
+- **Weekly check** (off by default) - a Windows notification, also when the program is closed.
+
+Your files go to the recycle bin; caches are deleted directly. Windows, installed programs and program data are protected,
+files in use are skipped, and everything deleted is listed in `cleanup-log.txt` in the settings folder.
+
 ## Install on Windows (setup.exe)
 
 Download **LinArtWissen-Setup** from the [latest release](https://github.com/Vikinges/linart-wissen/releases/latest) and run it.
 No Python, no graphics card and no administrator rights needed; the search model is included.
 For the answers, install [LM Studio](https://lmstudio.ai), download a chat model and start its local server.
 
-- The setup is in English, German and Russian. The program window itself is in Russian so far.
+- Setup and program are in English, German and Russian: chosen from your Windows language, switchable in the window.
 - The setup is not code-signed yet, so Windows may show "Unknown publisher" (*More info* > *Run anyway*).
   The SHA-256 checksum is in the release notes.
 - This version searches on the CPU. For very large document folders use the Python version below with a GPU.
-- Settings and index are in `%LOCALAPPDATA%\LinArt Wissen`. Your documents are only read, never changed.
+- Settings and index are in `%LOCALAPPDATA%\LinArt Wissen`. Your documents are only read; files are removed only when you select them in Cleanup.
 
 Build it yourself: `powershell -ExecutionPolicy Bypass -File build\build.ps1` (needs Python 3.12 and Inno Setup 6.6+).
 

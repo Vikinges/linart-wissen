@@ -26,7 +26,7 @@ for _s in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = "1.1.0"
+VERSION = "1.2.2"
 FROZEN = bool(getattr(sys, "frozen", False))          # running as the installed LinArtWissen.exe
 APP = Path(sys.executable).parent if FROZEN else Path(__file__).resolve().parent
 RES = Path(getattr(sys, "_MEIPASS", APP))             # static files
@@ -62,6 +62,7 @@ DEFAULT_CFG = {
     "files": [],            # single files added besides the folders
     "min_semantic": 0.4,    # passages less similar than this are not shown
     "rescan_minutes": 10,
+    "lang": "",             # window language: en, de, ru; empty = language of Windows / the browser
 }
 if not FROZEN:   # AMD GPU kernel cache for the PyTorch variant
     _mi = APP / ".miopen"
@@ -86,6 +87,7 @@ def save_cfg(c: dict) -> None:
 CFG = load_cfg()
 save_cfg(CFG)
 
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")    # numpy reserves memory per thread: 800 MB on a 32-thread CPU
 import numpy as np  # noqa: E402
 
 # ---------------------------------------------------------------- DB
@@ -547,10 +549,21 @@ def answer(q: str) -> dict:
                    "The indexed documents contain nothing about this.")
     ctx = "\n\n".join(f"[{n}] ({h['file']}{', S. ' + str(h['page']) if h['page'] else ''})\n{h['text']}"
                       for n, h in enumerate(hits, 1))
-    text = llm([{"role": "system", "content": SYSTEM},
-                {"role": "user", "content": f"Quellen:\n{ctx}\n\nFrage: {q}\n\n"
-                                            f"WICHTIG: Antworte ausschließlich auf {question_language(q)}."}])
-    cited = {int(x) for g in re.findall(r"\[([\d,\s]+)\]", text) for x in re.findall(r"\d+", g)}
+    def numbers(s: str) -> set:
+        return {int(x) for g in re.findall(r"\[([\d,\s]+)\]", s) for x in re.findall(r"\d+", g)} & set(range(1, len(hits) + 1))
+
+    talk = [{"role": "system", "content": SYSTEM},
+            {"role": "user", "content": f"Quellen:\n{ctx}\n\nFrage: {q}\n\n"
+                                        f"WICHTIG: Antworte ausschließlich auf {question_language(q)}."}]
+    text = llm(talk)
+    if not numbers(text):       # small models sometimes forget the source numbers: remind once
+        again = llm(talk + [{"role": "assistant", "content": text},
+                            {"role": "user", "content": "Gib dieselbe Antwort noch einmal und setze hinter jede Aussage die Nummer der "
+                             "Quelle, z. B. [2]. Steht die Antwort nicht in den Quellen, sag nur das, ohne Nummer. "
+                             f"Sprache: {question_language(q)}."}])
+        if numbers(again):
+            text = again
+    cited = numbers(text)
     for n, h in enumerate(hits, 1):
         h["n"] = n
         h["url"] = f"/api/file/{h['doc_id']}" + (f"#page={h['page']}" if h["page"] else "")
@@ -564,11 +577,27 @@ from fastapi import Body, FastAPI, HTTPException  # noqa: E402
 from fastapi.responses import FileResponse, HTMLResponse  # noqa: E402
 
 app = FastAPI(title="LinArt Wissen")
+LANGS = ("en", "de", "ru")
+
+
+def err(status: int, code: str, arg: str = "") -> HTTPException:
+    """The page translates the code (index.html, err_<code>)."""
+    return HTTPException(status, {"code": code, "arg": arg})
 
 
 @app.get("/", response_class=HTMLResponse)
 def index():
-    return (RES / "static" / "index.html").read_text(encoding="utf-8")
+    page = (RES / "static" / "index.html").read_text(encoding="utf-8")
+    return page.replace('<html lang="auto">', f'<html lang="{CFG["lang"]}">') if CFG.get("lang") in LANGS else page
+
+
+@app.post("/api/lang")
+def set_lang(body: dict = Body(...)):
+    if body.get("lang") not in LANGS:
+        raise err(400, "lang")
+    CFG["lang"] = body["lang"]
+    save_cfg(CFG)
+    return {"ok": True}
 
 
 @app.get("/api/version")
@@ -595,11 +624,11 @@ def status():
 def ask(body: dict = Body(...)):
     q = (body.get("q") or "").strip()
     if not q:
-        raise HTTPException(400, "empty question")
+        raise err(400, "empty")
     try:
         return answer(q)
     except urllib.error.URLError:
-        raise HTTPException(503, "LM Studio не отвечает: запустите его, включите сервер (порт 1234) и скачайте модель")
+        raise err(503, "lm")
 
 
 @app.get("/api/search")
@@ -651,9 +680,9 @@ def wait_and_index() -> None:
 def add_file(body: dict = Body(...)):
     p = Path((body.get("path") or "").strip().strip('"'))
     if not p.is_file():
-        raise HTTPException(400, "Файл не найден: " + str(p))
+        raise err(400, "nofile", str(p))
     if p.suffix.lower() not in {e.lower() for e in CFG["extensions"]}:
-        raise HTTPException(400, "Этот формат не поддерживается: " + p.suffix)
+        raise err(400, "format", p.suffix)
     if str(p).lower() not in {f.lower() for f in CFG.get("files", [])}:
         CFG["files"] = CFG.get("files", []) + [str(p)]
         save_cfg(CFG)
@@ -661,7 +690,7 @@ def add_file(body: dict = Body(...)):
     with db() as c:
         r = c.execute("SELECT id, chunks, scanned_pages, error FROM docs WHERE path=?", (str(p),)).fetchone()
     if not r or r["error"]:
-        raise HTTPException(500, "Не удалось прочитать файл: " + ((r and r["error"]) or p.name))
+        raise err(500, "read", (r and r["error"]) or p.name)
     return dict(r) | {"name": p.name}
 
 
@@ -680,7 +709,7 @@ def set_folders(body: dict = Body(...)):
     folders = [f.strip().strip('"') for f in body.get("folders", []) if f.strip()]
     bad = [f for f in folders if not Path(f).is_dir()]
     if bad:
-        raise HTTPException(400, "Ordner nicht gefunden: " + ", ".join(bad))
+        raise err(400, "nofolder", ", ".join(bad))
     CFG["folders"] = folders
     save_cfg(CFG)
     threading.Thread(target=index_all, daemon=True).start()
@@ -691,6 +720,19 @@ def set_folders(body: dict = Body(...)):
 def reindex():
     threading.Thread(target=index_all, daemon=True).start()
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- cleanup of this PC (Windows only)
+if sys.platform == "win32":
+    import cleaner
+
+    cleaner.setup(DATA, [APP], llm)
+    app.include_router(cleaner.make_router(lambda: CFG.get("lang")))
+
+    @app.get("/cleanup", response_class=HTMLResponse)
+    def cleanup_page():
+        page = (RES / "static" / "cleanup.html").read_text(encoding="utf-8")
+        return page.replace('<html lang="auto">', f'<html lang="{CFG["lang"]}">') if CFG.get("lang") in LANGS else page
 
 
 threading.Thread(target=indexer_loop, daemon=True).start()

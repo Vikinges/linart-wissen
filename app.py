@@ -26,10 +26,10 @@ i{width:26px;height:26px;border:3px solid #2e3742;border-top-color:#6cd3e6;borde
 @keyframes s{to{transform:rotate(360deg)}}</style><b>LINART <span>WISSEN</span></b><i></i>"""
 
 
-def redirect_output() -> None:
+def redirect_output(name: str = "app.log") -> None:
     """A windowed exe has no console; uvicorn needs a real stream."""
     LOG_DIR.mkdir(parents=True, exist_ok=True)
-    f = open(LOG_DIR / "app.log", "w", encoding="utf-8", buffering=1)
+    f = open(LOG_DIR / name, "w", encoding="utf-8", buffering=1)
     sys.stdout = sys.stderr = f
 
 
@@ -88,7 +88,38 @@ def wait_ready(port: int, failed: list, seconds: int = 120) -> bool:
     return False
 
 
+def check() -> None:
+    """--check: the weekly look at the disk, started by the Windows task (Cleanup > Overview)."""
+    import json
+    redirect_output("check.log")          # the program itself may be open and writing app.log
+    import cleaner
+    frozen, here = getattr(sys, "frozen", False), Path(__file__).resolve().parent
+    data = LOG_DIR if frozen or os.environ.get("WISSEN_DATA") else here / "data"      # the same settings as server.py
+    cleaner.setup(data, [Path(sys.executable).parent if frozen else here])
+    try:
+        lang = json.loads((data / "config.json").read_text(encoding="utf-8")).get("lang")
+    except (OSError, ValueError):
+        lang = ""
+    if not lang:
+        lang = {0x07: "de", 0x19: "ru"}.get(ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF, "en")
+    print(cleaner.background_check(lang))
+
+
+def may_close():
+    """The window stays open while files are being deleted."""
+    c = sys.modules.get("cleaner")
+    if c and c.JOB["name"] == "delete":
+        message("Files are still being deleted. Please wait or press Stop.\n\n"
+                "Es werden noch Dateien gelöscht. Bitte warten oder Abbrechen drücken.\n\n"
+                "Файлы ещё удаляются. Подождите или нажмите «Остановить».")
+        return False
+    return True
+
+
 def main() -> None:
+    if "--check" in sys.argv:
+        check()
+        return
     k = ctypes.windll.kernel32
     mutex = k.CreateMutexW(None, False, MUTEX)  # noqa: F841 - held until the process ends
     if k.GetLastError() == 183:
@@ -111,6 +142,7 @@ def main() -> None:
         import webview
         w = webview.create_window(TITLE, html=LOADING, js_api=Api(), width=1400, height=880, min_size=(900, 600),
                                   background_color="#161a20", text_select=True)
+        w.events.closing += may_close
         webview.start(open_page, w, gui="edgechromium")
     except Exception:   # no WebView2 on this PC: use the normal browser
         traceback.print_exc()

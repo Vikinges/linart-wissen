@@ -1,6 +1,6 @@
 ; LinArt Wissen - Inno Setup script (offline installer: program + search model, nothing is downloaded later)
 #ifndef AppVersion
-  #define AppVersion "1.1.0"
+  #define AppVersion "1.2.2"
 #endif
 #define AppName "LinArt Wissen"
 #define AppExe "LinArtWissen.exe"
@@ -96,6 +96,10 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:Launch}"; Flags: nowait postinstall skipifsilent
 Filename: "https://lmstudio.ai/download"; Description: "{cm:GetLM}"; Flags: shellexec nowait postinstall skipifsilent unchecked; Check: NoLMStudio
+
+[UninstallRun]
+; the weekly check, if it was turned on in the program
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""LinArt Wissen Check"" /F"; Flags: runhidden; RunOnceId: "WissenCheck"
 
 [Code]
 var
