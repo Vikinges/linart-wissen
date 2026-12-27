@@ -26,7 +26,7 @@ for _s in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = "1.2.2"
+VERSION = "1.2.3"
 FROZEN = bool(getattr(sys, "frozen", False))          # running as the installed LinArtWissen.exe
 APP = Path(sys.executable).parent if FROZEN else Path(__file__).resolve().parent
 RES = Path(getattr(sys, "_MEIPASS", APP))             # static files
@@ -725,9 +725,11 @@ def reindex():
 # ---------------------------------------------------------------- cleanup of this PC (Windows only)
 if sys.platform == "win32":
     import cleaner
+    import housekeeping
 
     cleaner.setup(DATA, [APP], llm)
     app.include_router(cleaner.make_router(lambda: CFG.get("lang")))
+    app.include_router(housekeeping.make_router())
 
     @app.get("/cleanup", response_class=HTMLResponse)
     def cleanup_page():

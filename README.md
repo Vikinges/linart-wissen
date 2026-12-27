@@ -28,7 +28,11 @@ The **Cleanup** view shows what fills the disk and slows the PC down. Nothing is
 - **Junk** - temp files older than a few days, crash reports, graphics, browser and package caches, recycle bin.
 - **Old folders** - folders over 1 GB in which nothing was changed or added for 60 days (both adjustable).
 - **Duplicates** - exact copies, compared by content; one copy always stays.
-- **What takes space** - folder tree and the largest files; a local model can explain what a folder is.
+- **Builds** - `node_modules`, `target`, `venv`, `build`, `dist` ... of code projects, only if they can be made again.
+- **AI models** - LM Studio models with the date they were last loaded; identical model files of several programs can become one file on the disk.
+- **Docker** - build cache and unused old images, and giving empty space of the virtual disk back to Windows. Volumes and containers are never deleted.
+- **What takes space** - folder tree, the largest files and what has grown since last week; a local model can explain what a folder is.
+- **Move instead of delete** - large folders go to another drive, every file is compared before the original is deleted, and can be moved back.
 - **Autostart** - the same switch as in Task Manager, with memory use and entries that start twice.
 - **Registry** - only entries of programs that no longer exist, with backup and restore. No "deep cleaning".
 - **Weekly check** (off by default) - a Windows notification, also when the program is closed.

@@ -158,6 +158,7 @@ def start_job(name: str, fn) -> bool:
     return True
 
 
+HOOKS: dict = {}                   # filled by housekeeping.py: builds, growth, is_build, model_ok, shareable
 ITEMS: dict[int, dict] = {}        # everything that may be deleted, by id
 _next_id = [1]
 
@@ -215,6 +216,7 @@ class Scanner:
         self.dup_min, self.keep, self.report = dup_min, keep, report
         self.cands: list = []
         self.big: list = []
+        self.builds: list = []
         self.now = time.time()
 
     def own_files(self, path: str, dup: bool):
@@ -274,7 +276,12 @@ class Scanner:
         n, subs = self.own_files(path, dup)
         for p, d in subs:
             n.add(self.walk(p, d), self.keep)
+        self.note_build(n)
         return n
+
+    def note_build(self, n: Node) -> None:
+        if self.report and n.size >= 50 * MB and "is_build" in HOOKS and HOOKS["is_build"](os.path.basename(n.path)):
+            self.builds.append(n)
 
     def tree(self, root: str, levels: int = 3) -> Node:
         """The upper levels here, everything below in parallel."""
@@ -298,6 +305,7 @@ class Scanner:
             n, kids = x
             for k in kids:
                 n.add(fold(k), self.keep)
+            self.note_build(n)
             return n
 
         top = upper(root, True, levels)
@@ -362,7 +370,9 @@ def scan_disk() -> None:
         big.append({"id": add_item("bigfile", path=p, size=size, mtime=m, lock=lock), "path": p, "size": size,
                     "changed": day(m), "lock": lock})
     _scan.update({"cands": s.cands, "for": SET["dup_mb"], "at": time.time()})
-    RESULT["disk"] = {"at": time.strftime("%Y-%m-%d %H:%M"), "stale": stale, "tree": [pack(r) for r in roots], "big": big,
+    builds = HOOKS["builds"](s.builds) if "builds" in HOOKS else []
+    grown = HOOKS["growth"](roots) if "growth" in HOOKS else None
+    RESULT["disk"] = {"at": time.strftime("%Y-%m-%d %H:%M"), "stale": stale, "builds": builds, "growth": grown, "tree": [pack(r) for r in roots], "big": big,
                       "files": sum(r.files for r in roots), "seconds": round(time.time() - JOB["started"])}
 
 
@@ -500,7 +510,8 @@ def scan_dups() -> None:
     for gid, (size, files) in enumerate(sorted(groups, key=lambda g: -g[0] * (len(g[1]) - 1))):
         files.sort(key=lambda f: keep_rank(*f))
         rows = [{"id": add_item("dup", group=gid, path=p, size=size, mtime_ns=m, lock=protection(p)), "path": p,
-                 "changed": day(m / 1e9), "lock": protection(p), "part": is_part(p, repos), "keep": i == 0} for i, (p, m) in enumerate(files)]
+                 "changed": day(m / 1e9), "lock": protection(p), "part": is_part(p, repos),
+                 "model": bool(HOOKS.get("shareable", lambda _: False)(p)), "keep": i == 0} for i, (p, m) in enumerate(files)]
         out.append({"size": size, "files": rows})
     RESULT["dups"] = {"at": time.strftime("%Y-%m-%d %H:%M"), "groups": out[:400], "count": len(out),
                       "waste": sum(g["size"] * (len(g["files"]) - 1) for g in out)}
@@ -692,12 +703,12 @@ def _delete_items(ids: list[int], permanent: bool) -> None:
                     skip(p, "inuse")
         else:
             p = v["path"]
-            if protection(p):
+            if not HOOKS["model_ok"](p) if v["kind"] == "model" else protection(p):
                 skip(p, "protected")
                 continue
             try:
                 st, longest, now_size = os.stat(lp(p)), len(p), v["size"]
-                if v["kind"] == "folder":
+                if v["kind"] in ("folder", "build", "model"):
                     n = Scanner(report=False).walk(p, False)
                     same, longest, now_size = n.changed <= v["changed"] + 1, n.longest, n.size
                 elif v["kind"] == "bigfile":
@@ -713,7 +724,7 @@ def _delete_items(ids: list[int], permanent: bool) -> None:
             if v["kind"] == "dup" and not _copy_stays(v, chosen):
                 skip(p, "lastcopy")
                 continue
-            if permanent:
+            if permanent or v["kind"] == "build":        # builds are made again, no need to keep them in the bin
                 if not delete_cache_entry(p):
                     skip(p, "inuse")
                     continue
@@ -753,6 +764,7 @@ def _forget_deleted() -> None:
     if d:
         d["stale"] = [x for x in d["stale"] if x["id"] in ITEMS]
         d["big"] = [x for x in d["big"] if x["id"] in ITEMS]
+        d["builds"] = [x for x in d.get("builds", []) if x["id"] in ITEMS]
     if u:
         for g in u["groups"]:
             g["files"] = [f for f in g["files"] if f["id"] in ITEMS]
@@ -1167,22 +1179,24 @@ def explain(i: int, lang: str) -> str:
 
 
 # ---------------------------------------------------------------- HTTP
+def local_only(request: Request) -> None:
+    """No other web page may use this: only our own address, and changes only with our own header."""
+    host = (request.headers.get("host") or "").rsplit(":", 1)[0]
+    origin = request.headers.get("origin")
+    if host not in ("127.0.0.1", "localhost") or (origin and origin != f"http://{request.headers['host']}"):
+        raise HTTPException(403, "local only")
+    if request.method != "GET" and request.headers.get("x-wissen") != "1":
+        raise HTTPException(403, "local only")
+
+
+def ints(v) -> list[int]:
+    try:
+        return [int(i) for i in v or []]
+    except (TypeError, ValueError):
+        raise HTTPException(400, "input")
+
+
 def make_router(get_lang):
-    def local_only(request: Request) -> None:
-        """No other web page may use this: only our own address, and changes only with our own header."""
-        host = (request.headers.get("host") or "").rsplit(":", 1)[0]
-        origin = request.headers.get("origin")
-        if host not in ("127.0.0.1", "localhost") or (origin and origin != f"http://{request.headers['host']}"):
-            raise HTTPException(403, "local only")
-        if request.method != "GET" and request.headers.get("x-wissen") != "1":
-            raise HTTPException(403, "local only")
-
-    def ints(v) -> list[int]:
-        try:
-            return [int(i) for i in v or []]
-        except (TypeError, ValueError):
-            raise HTTPException(400, "input")
-
     r = APIRouter(prefix="/api/clean", dependencies=[Depends(local_only)])
 
     @r.get("/state")

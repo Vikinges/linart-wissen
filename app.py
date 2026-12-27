@@ -93,6 +93,7 @@ def check() -> None:
     import json
     redirect_output("check.log")          # the program itself may be open and writing app.log
     import cleaner
+    import housekeeping  # noqa: F401 - adds the growth history to the disk scan
     frozen, here = getattr(sys, "frozen", False), Path(__file__).resolve().parent
     data = LOG_DIR if frozen or os.environ.get("WISSEN_DATA") else here / "data"      # the same settings as server.py
     cleaner.setup(data, [Path(sys.executable).parent if frozen else here])
@@ -108,10 +109,10 @@ def check() -> None:
 def may_close():
     """The window stays open while files are being deleted."""
     c = sys.modules.get("cleaner")
-    if c and c.JOB["name"] == "delete":
-        message("Files are still being deleted. Please wait or press Stop.\n\n"
-                "Es werden noch Dateien gelöscht. Bitte warten oder Abbrechen drücken.\n\n"
-                "Файлы ещё удаляются. Подождите или нажмите «Остановить».")
+    if c and c.JOB["name"] in ("delete", "move", "share", "docker"):
+        message("Files are still being deleted or moved. Please wait or press Stop.\n\n"
+                "Es werden noch Dateien gelöscht oder verschoben. Bitte warten oder Abbrechen drücken.\n\n"
+                "Файлы ещё удаляются или переносятся. Подождите или нажмите «Остановить».")
         return False
     return True
 

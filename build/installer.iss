@@ -1,6 +1,6 @@
 ; LinArt Wissen - Inno Setup script (offline installer: program + search model, nothing is downloaded later)
 #ifndef AppVersion
-  #define AppVersion "1.2.2"
+  #define AppVersion "1.2.3"
 #endif
 #define AppName "LinArt Wissen"
 #define AppExe "LinArtWissen.exe"
